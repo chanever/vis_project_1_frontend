@@ -6,8 +6,28 @@ const Plot = createPlotlyComponent(Plotly);
 
 const API_BASE = "http://localhost:8000";
 const SYMBOLS = ["BTC", "ETH", "SOL", "DOGE", "XRP", "ADA"];
+const START_2024 = "2024-01-01";
 
-function useDataset2025(symbol) {
+async function fetchMerged(symbol) {
+	// 백엔드의 범용 `/dataset` 엔드포인트 사용: 2024-01-01부터 최신(2025-09-30)까지
+	const end = new Date().toISOString().slice(0, 10);
+	const q = new URLSearchParams({ start: START_2024, end, symbol });
+	const r = await fetch(`${API_BASE}/dataset?${q.toString()}`);
+	if (!r.ok) throw new Error(await r.text());
+	const rows = await r.json();
+	// 프론트가 기대하는 스키마(timestamp, binance_usdt, kimchi_pct, usdkrw, greed, usd_ffill, greed_ffill)
+	return rows.map((row) => ({
+		timestamp: row.date,
+		binance_usdt: row.usdt_close,
+		kimchi_pct: row.kimchi_pct,
+		usdkrw: row.usdkrw,
+		greed: row.greed ?? null,
+		usd_ffill: Boolean(row.usd_ffill),
+		greed_ffill: Boolean(row.greed_ffill),
+	}));
+}
+
+function useDatasetAll(symbol) {
 	const [data, setData] = useState([]);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState(null);
@@ -15,12 +35,10 @@ function useDataset2025(symbol) {
 		if (!symbol) return;
 		setLoading(true);
 		setError(null);
-		fetch(`${API_BASE}/dataset_${symbol}_2025`).then(async (r) => {
-			if (!r.ok) throw new Error(await r.text());
-			return r.json();
-		}).then((json) => {
-			setData(Array.isArray(json) ? json : []);
-		}).catch((e) => setError(String(e))).finally(() => setLoading(false));
+		fetchMerged(symbol)
+			.then((json) => setData(Array.isArray(json) ? json : []))
+			.catch((e) => setError(String(e)))
+			.finally(() => setLoading(false));
 	}, [symbol]);
 	return { data, loading, error };
 }
@@ -36,7 +54,7 @@ function greedColor(v) {
 
 export default function App() {
 	const [symbol, setSymbol] = useState("BTC");
-	const { data, loading, error } = useDataset2025(symbol);
+	const { data, loading, error } = useDatasetAll(symbol);
 	const [hoverX, setHoverX] = useState(null);
 	const [xRange, setXRange] = useState(null);
 	const [yRange, setYRange] = useState(null);
@@ -100,24 +118,31 @@ export default function App() {
 	const layout = useMemo(() => {
 		const shapes = [];
 		if (series.date.length > 0) {
+			// 연속된 greed 색상 구간으로 병합
 			const times = series.date.map((d) => new Date(d).getTime());
+			const colors = series.greed.map((g) => greedColor(g));
 			const n = times.length;
-			const boundaries = new Array(n + 1);
-			if (n === 1) {
-				const halfDay = 12 * 60 * 60 * 1000;
-				boundaries[0] = times[0] - halfDay;
-				boundaries[1] = times[0] + halfDay;
-			} else {
-				boundaries[0] = times[0] - (times[1] - times[0]) / 2;
-				for (let i = 1; i < n; i++) boundaries[i] = (times[i - 1] + times[i]) / 2;
-				boundaries[n] = times[n - 1] + (times[n - 1] - boundaries[n - 1]);
-			}
-			for (let i = 0; i < n; i++) {
-				const x0 = new Date(boundaries[i]);
-				const x1 = new Date(boundaries[i + 1]);
-				const color = greedColor(series.greed[i]);
-				shapes.push({ type: "rect", xref: "x", yref: "paper", x0, x1, y0: upperDomain[0], y1: upperDomain[1], line: { width: 0 }, fillcolor: color, opacity: 0.24 });
-				shapes.push({ type: "rect", xref: "x", yref: "paper", x0, x1, y0: lowerDomain[0], y1: lowerDomain[1], line: { width: 0 }, fillcolor: color, opacity: 0.24 });
+			const makeBoundary = (i) => {
+				if (n === 1) return [times[0] - 12 * 60 * 60 * 1000, times[0] + 12 * 60 * 60 * 1000];
+				if (i === 0) return [times[0] - (times[1] - times[0]) / 2, (times[0] + times[1]) / 2];
+				if (i === n - 1) return [(times[n - 2] + times[n - 1]) / 2, times[n - 1] + (times[n - 1] - times[n - 2]) / 2];
+				return [(times[i - 1] + times[i]) / 2, (times[i] + times[i + 1]) / 2];
+			};
+			let runStart = 0;
+			for (let i = 1; i <= n; i++) {
+				const colorEq = i < n && colors[i] === colors[runStart];
+				if (colorEq) continue;
+				// 구간 [runStart, i-1]를 하나의 사각형으로
+				const [x0Start] = makeBoundary(runStart);
+				const [, x1End] = makeBoundary(Math.min(n - 1, i - 1));
+				const color = colors[runStart];
+				const x0 = new Date(x0Start).toISOString();
+				const x1 = new Date(x1End).toISOString();
+				// 상단 가격 축: x/y 도메인에 부착하여 확대/이동과 동기화
+				shapes.push({ type: "rect", xref: "x", yref: "y domain", x0, x1, y0: 0, y1: 1, line: { width: 0 }, fillcolor: color, opacity: 0.20, layer: "below" });
+				// 하단 김치프리미엄 축: x2/y2 도메인에 부착
+				shapes.push({ type: "rect", xref: "x2", yref: "y2 domain", x0, x1, y0: 0, y1: 1, line: { width: 0 }, fillcolor: color, opacity: 0.20, layer: "below" });
+				runStart = i;
 			}
 		}
 		if (hoverX != null) shapes.push({ type: "line", xref: "x", yref: "paper", x0: hoverX, x1: hoverX, y0: 0, y1: 1, line: { color: "#cbd5e1", width: 1, dash: "dot" } });
@@ -128,19 +153,50 @@ export default function App() {
 			plot_bgcolor: "#0b0f14",
 			font: { color: "#e5e7eb" },
 			grid: { rows: 2, columns: 1, subplots: [["xy"], ["xy2"]], roworder: "top to bottom" },
-			height: 560,
-			margin: { l: 56, r: 16, t: 24, b: 32 },
+			height: 600,
+			margin: { l: 56, r: 16, t: 36, b: 32 },
 			showlegend: false,
 			hovermode: "x unified",
 			hoverlabel: { bgcolor: "#0f172a", bordercolor: "#0f172a", font: { color: "#e5e7eb" } },
 			shapes,
-			uirevision: symbol, // 심볼 바뀌지 않는 한 사용자 인터랙션 유지
-			xaxis: { type: "date", domain: [0, 1], anchor: "y", title: "일자별 기간", titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", showspikes: true, spikecolor: "#94a3b8", spikethickness: 1, spikedash: "dot", spikemode: "across", spikedistance: -1, autorange: hasInitial ? false : !xRange, range: (xRange || initialXRange) || undefined, constrain: "range", automargin: true },
+			uirevision: symbol,
+			xaxis: {
+				type: "date",
+				domain: [0, 1],
+				anchor: "y",
+				title: "일자별 기간",
+				titlefont: { color: "#e5e7eb" },
+				tickfont: { color: "#94a3b8" },
+				gridcolor: "#1f2a37",
+				showspikes: true,
+				spikecolor: "#94a3b8",
+				spikethickness: 1,
+				spikedash: "dot",
+				spikemode: "across",
+				spikedistance: -1,
+				autorange: hasInitial ? false : !xRange,
+				range: (xRange || initialXRange) || undefined,
+				constrain: "range",
+				automargin: true,
+				rangeselector: {
+					buttons: [
+						{ count: 1, label: "1M", step: "month", stepmode: "backward" },
+						{ count: 3, label: "3M", step: "month", stepmode: "backward" },
+						{ count: 6, label: "6M", step: "month", stepmode: "backward" },
+						{ count: 1, label: "YTD", step: "year", stepmode: "todate" },
+						{ count: 1, label: "1Y", step: "year", stepmode: "backward" },
+						{ step: "all", label: "All" },
+					],
+					bgcolor: "#0b0f14",
+					activecolor: "#111827",
+					font: { color: "#e5e7eb" },
+				},
+				rangeslider: { visible: true, bgcolor: "#0b0f14", bordercolor: "#1f2a37" },
+			},
 			yaxis: { title: `${symbol} 일자별 가격 (USDT)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", anchor: "x", domain: upperDomain, zeroline: false, autorange: yRange ? false : true, range: yRange || undefined, automargin: true },
 			xaxis2: { matches: "x", domain: [0, 1], anchor: "y2", title: "일자별 기간", titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", showspikes: true, spikecolor: "#94a3b8", spikethickness: 1, spikedash: "dot", spikemode: "across", spikedistance: -1, automargin: true },
 			yaxis2: { title: `${symbol} 일자별 김치프리미엄 (%)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", domain: lowerDomain, zeroline: false, automargin: true },
 			dragmode: "pan",
-			xaxis_rangeslider: { visible: false },
 		};
 	}, [series, hoverX, xRange, yRange, symbol, initialXRange]);
 
