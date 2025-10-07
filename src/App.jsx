@@ -52,6 +52,26 @@ function greedColor(v) {
 	return "#ef4444";
 }
 
+function useBtcDominance() {
+	const [dom, setDom] = useState(null);
+	const [ts, setTs] = useState(null);
+	useEffect(() => {
+		let timer = null;
+		const pull = () => {
+			fetch(`${API_BASE}/btc_dominance`).then((r) => r.json()).then((j) => {
+				if (j && typeof j.btc_dominance === "number") {
+					setDom(j.btc_dominance);
+					setTs(j.last_updated || null);
+				}
+			}).catch(() => {});
+		};
+		pull();
+		timer = setInterval(pull, 60 * 60 * 1000); // 1시간마다 새로고침
+		return () => { if (timer) clearInterval(timer); };
+	}, []);
+	return { dom, ts };
+}
+
 export default function App() {
 	const [symbol, setSymbol] = useState("BTC");
 	const { data, loading, error } = useDatasetAll(symbol);
@@ -59,21 +79,9 @@ export default function App() {
 	const [xRange, setXRange] = useState(null);
 	const [yRange, setYRange] = useState(null);
 	const [chartKey, setChartKey] = useState(0);
-	const [rt, setRt] = useState(null); // realtime payload
-	const timerRef = useRef(null);
+	const { dom, ts } = useBtcDominance();
 
-	// Realtime polling
-	useEffect(() => {
-		const fetchRt = () => {
-			fetch(`${API_BASE}/realtime/${symbol}`)
-				.then((r) => r.json())
-				.then((json) => setRt(json))
-				.catch(() => {});
-		};
-		fetchRt();
-		timerRef.current = setInterval(fetchRt, 5000);
-		return () => { if (timerRef.current) clearInterval(timerRef.current); };
-	}, [symbol]);
+// 실시간 폴링 제거: 일일 데이터셋 마지막 값 사용
 
 	const series = useMemo(() => {
 		const date = data.map((d) => d.timestamp);
@@ -191,7 +199,7 @@ export default function App() {
 					activecolor: "#111827",
 					font: { color: "#e5e7eb" },
 				},
-				rangeslider: { visible: true, bgcolor: "#0b0f14", bordercolor: "#1f2a37" },
+				rangeslider: { visible: false },
 			},
 			yaxis: { title: `${symbol} 일자별 가격 (USDT)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", anchor: "x", domain: upperDomain, zeroline: false, autorange: yRange ? false : true, range: yRange || undefined, automargin: true },
 			xaxis2: { matches: "x", domain: [0, 1], anchor: "y2", title: "일자별 기간", titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", showspikes: true, spikecolor: "#94a3b8", spikethickness: 1, spikedash: "dot", spikemode: "across", spikedistance: -1, automargin: true },
@@ -243,16 +251,24 @@ export default function App() {
 			</header>
 
 			<main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-				<section className="grid grid-cols-1 md:grid-cols-4 gap-3">
-					<div className="col-span-2 rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
-						<p className="text-xs text-neutral-400">Latest {symbol}USDT</p>
-						<p className="text-2xl font-semibold mt-1">{rt ? Number(rt.binance_usdt).toLocaleString() : (data.length ? (data[data.length - 1].binance_usdt ?? data[data.length - 1].binance_btcusdt).toLocaleString() : "-")}</p>
-						<p className="text-xs mt-2 text-neutral-400">Updated: {rt ? new Date(rt.timestamp).toISOString().slice(0, 19).replace('T',' ') : (data.length ? data[data.length - 1].timestamp : "-")}</p>
+				<section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
+						<p className="text-xs text-neutral-400">Kimchi Premium (Daily)</p>
+						<p className="text-2xl font-semibold mt-1">{data.length ? `${Number(data[data.length - 1].kimchi_pct).toFixed(2)}%` : "-"}</p>
+						<p className="text-xs mt-2 text-neutral-400">USD/KRW: {data.length ? Number(data[data.length - 1].usdkrw).toLocaleString() : "-"}</p>
 					</div>
 					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
-						<p className="text-xs text-neutral-400">Kimchi Premium (Realtime)</p>
-						<p className="text-2xl font-semibold mt-1">{rt ? `${Number(rt.kimchi_pct).toFixed(2)}%` : (data.length ? `${Number(data[data.length - 1].kimchi_pct).toFixed(2)}%` : "-")}</p>
-						<p className="text-xs mt-2 text-neutral-400">USD/KRW: {rt ? Number(rt.usdkrw).toLocaleString() : (data.length ? Number(data[data.length - 1].usdkrw).toLocaleString() : "-")}</p>
+						<p className="text-xs text-neutral-400">BTC Dominance</p>
+						<p className="text-2xl font-semibold mt-1">{dom != null ? `${dom.toFixed(2)}%` : "-"}</p>
+						<div className="mt-2 relative h-3">
+							<div className="absolute inset-0 rounded-full" style={{ background: `linear-gradient(90deg,#ef4444,#fb923c,#60a5fa,#1d4ed8)` }} />
+							{dom != null && (
+								<div className="absolute -top-3 text-[10px] leading-none" style={{ left: `${Math.max(0, Math.min(100, dom))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
+									<div className="text-neutral-100">▲</div>
+								</div>
+							)}
+						</div>
+						<p className="text-[10px] text-neutral-500 mt-1">{ts ? new Date(ts).toISOString().slice(0,19).replace('T',' ') : ''}</p>
 					</div>
 					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
 						<p className="text-xs text-neutral-400">Greed Index</p>
@@ -277,12 +293,10 @@ export default function App() {
 					{error && <span className="text-xs text-red-400">{String(error)}</span>}
 				</div>
 
-				{data.length && ((data[data.length - 1].usd_ffill) || (data[data.length - 1].greed_ffill)) ? (
-					<div className="rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-200 px-3 py-2 text-xs flex items-center gap-2">
-						<span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-						오늘 9~10시 반영 예정 데이터가 포함되어, 현재는 이전 값으로 표시 중입니다.
-					</div>
-				) : null}
+				<div className="rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-200 px-3 py-2 text-xs flex items-center gap-2">
+					<span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+					일일 데이터는 매일 오전 9시에 반영됩니다.
+				</div>
 
 				<section className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-3">
 				<div className="flex items-center justify-between px-1 pb-2">
