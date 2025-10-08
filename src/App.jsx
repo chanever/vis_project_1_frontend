@@ -141,6 +141,30 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [initialXRange, initialYRange, initialY2Range]);
 
+	// 선택된 timeframe(tf)에 맞춰 보이는 구간을 일관되게 설정
+	useEffect(() => {
+		if (!data.length) return;
+		const end = new Date(data[data.length - 1].timestamp);
+		let start = null;
+		if (tf === "All") {
+			setXRange([data[0].timestamp, data[data.length - 1].timestamp]);
+			return;
+		}
+		if (tf === "YTD") {
+			const y = new Date(end); y.setMonth(0, 1); y.setHours(0, 0, 0, 0);
+			start = y;
+		} else if (tf.endsWith("M")) {
+			const m = parseInt(tf.replace("M", ""), 10);
+			const s = new Date(end); s.setMonth(s.getMonth() - m);
+			start = s;
+		} else if (tf.endsWith("Y")) {
+			const y = parseInt(tf.replace("Y", ""), 10);
+			const s = new Date(end); s.setFullYear(s.getFullYear() - y);
+			start = s;
+		}
+		if (start) setXRange([start.toISOString(), end.toISOString()]);
+	}, [data, tf]);
+
 	// 보이는 x 구간에 맞춰 y 범위를 자동 조정(여백 최소화)
 	useEffect(() => {
 		if (!xRange || !series.date.length) return;
@@ -410,7 +434,7 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 
 				<div className="rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-200 px-3 py-2 text-xs flex items-center gap-2">
 					<span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-					일일 데이터는 매일 오전 9시에 반영됩니다.
+					일일 데이터는 매일 오전 9시 30분에 반영됩니다. 공휴일에는 환율 변동이 없으므로 공휴일 전날의 환율 데이터가 사용됩니다.
 				</div>
 
 				<section className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-3">
@@ -420,27 +444,10 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 						<div className="text-[10px] text-neutral-400">x: 일자별 기간 · y(상): {symbol} 가격(USDT) · y(하): 김치프리미엄(%)</div>
 					</div>
 					<div className="flex items-center gap-2">
-						{["1M","3M","6M","YTD","1Y","All"].map((k) => (
+					{["1M","3M","6M","YTD","1Y","All"].map((k) => (
 							<button key={k}
 								className={`text-[11px] px-2 py-1 rounded border ${tf===k?"bg-emerald-600/30 border-emerald-500 text-emerald-200":"bg-neutral-800/60 border-neutral-700 text-neutral-300"}`}
-								onClick={() => {
-									setTf(k);
-									if (!data.length) return;
-									const end = new Date(data[data.length-1].timestamp);
-									let start = null;
-									if (k === "All") { setXRange([data[0].timestamp, data[data.length-1].timestamp]); return; }
-									if (k === "YTD") {
-										const y = new Date(end); y.setMonth(0,1); y.setHours(0,0,0,0);
-										start = y;
-									} else if (k.endsWith("M")) {
-										const m = parseInt(k.replace("M",""),10); const s = new Date(end); s.setMonth(s.getMonth()-m);
-										start = s;
-									} else if (k.endsWith("Y")) {
-										const y = parseInt(k.replace("Y",""),10); const s = new Date(end); s.setFullYear(s.getFullYear()-y);
-										start = s;
-									}
-									if (start) setXRange([start.toISOString(), end.toISOString()]);
-								}}>
+							onClick={() => { setTf(k); }}>
 								{k}
 							</button>
 						))}
