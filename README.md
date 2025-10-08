@@ -1,3 +1,36 @@
+Kimchi Premium Frontend
+
+개요
+- React + Vite + Tailwind UI.
+- 백엔드 `/dataset` 응답을 시각화하여 김치프리미엄과 가격을 표시합니다.
+
+UI 데이터 흐름
+- 시작 시 심볼(BTC 기본)로 `/dataset?start=2024-01-01&end=TODAY&symbol=...` 호출
+- 응답의 마지막 행을 상단 카드 요약에 사용
+  - Kimchi Premium (Daily): 마지막 행의 `kimchi_pct`
+  - USD/KRW: 마지막 행의 `usdkrw` (주말·공휴일은 전일값 ffill)
+- 차트는 상단(가격), 하단(김치프리미엄) 2단 레이아웃
+
+타임프레임 동작
+- 버튼(1M, 3M, 6M, YTD, 1Y, All) 중 선택 유지
+- 심볼 변경 후에도 선택된 타임프레임을 그대로 적용
+
+KST 컷오프 안내
+- 안내 배너: “일일 데이터는 매일 오전 9시 30분에 반영됩니다. 공휴일에는 환율 변동이 없으므로 공휴일 전날의 환율 데이터가 사용됩니다.”
+- 09:30 이전에는 오늘 데이터가 없을 수 있으며, 이 경우 어제까지의 데이터가 표시됩니다.
+
+개발 서버 실행
+1) 의존성 설치
+   npm install
+2) 실행
+   npm run dev
+3) 접속
+   http://localhost:5173
+
+백엔드 연동
+- 기본 백엔드 주소: http://localhost:8000
+- 필요시 `src/App.jsx`의 `API_BASE`를 환경에 맞게 수정
+
 # React + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
