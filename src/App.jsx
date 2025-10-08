@@ -78,8 +78,18 @@ export default function App() {
 	const [hoverX, setHoverX] = useState(null);
 	const [xRange, setXRange] = useState(null);
 	const [yRange, setYRange] = useState(null);
+	const [y2Range, setY2Range] = useState(null);
 	const [chartKey, setChartKey] = useState(0);
 	const { dom, ts } = useBtcDominance();
+	const [tf, setTf] = useState("All");
+	const plotDivId = useMemo(() => `chart-main-${symbol}`, [symbol]);
+	const wrapperRef = useRef(null);
+	const bandStateRef = useRef({ dragging: false, startX: 0, startRange: null });
+	const [bandDragging, setBandDragging] = useState(false);
+const bandTopHeight = 24; // px (상단 밴드 더 두껍게)
+const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
+	const bandOffset = 56; // px, 상단 밴드를 x축 바로 밑으로 더 올림 (겹침 방지)
+	const [hint, setHint] = useState({ visible: false, x: 0, y: 0, text: "" });
 
 // 실시간 폴링 제거: 일일 데이터셋 마지막 값 사용
 
@@ -109,6 +119,16 @@ export default function App() {
 		return [min - pad, max + pad];
 	}, [series.usdt]);
 
+	const initialY2Range = useMemo(() => {
+		const vals = series.kimchi.filter((v) => Number.isFinite(v));
+		if (!vals.length) return null;
+		const min = Math.min(...vals);
+		const max = Math.max(...vals);
+		const span = Math.max(max - min, 1);
+		const pad = span * 0.06;
+		return [min - pad, max + pad];
+	}, [series.kimchi]);
+
 	useEffect(() => {
 		// 심볼 변경 시 초기화
 		setXRange(null); setYRange(null); setHoverX(null); setChartKey((k) => k + 1);
@@ -117,8 +137,113 @@ export default function App() {
 	useEffect(() => {
 		if (initialXRange && !xRange) setXRange(initialXRange);
 		if (initialYRange && !yRange) setYRange(initialYRange);
+		if (initialY2Range && !y2Range) setY2Range(initialY2Range);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [initialXRange, initialYRange]);
+	}, [initialXRange, initialYRange, initialY2Range]);
+
+	// 보이는 x 구간에 맞춰 y 범위를 자동 조정(여백 최소화)
+	useEffect(() => {
+		if (!xRange || !series.date.length) return;
+		const from = new Date(xRange[0]).getTime();
+		const to = new Date(xRange[1]).getTime();
+		let minY = Number.POSITIVE_INFINITY;
+		let maxY = Number.NEGATIVE_INFINITY;
+		for (let i = 0; i < series.date.length; i++) {
+			const t = new Date(series.date[i]).getTime();
+			if (t >= from && t <= to) {
+				const v = series.usdt[i];
+				if (Number.isFinite(v)) {
+					if (v < minY) minY = v;
+					if (v > maxY) maxY = v;
+				}
+			}
+		}
+		if (Number.isFinite(minY) && Number.isFinite(maxY)) {
+			const span = Math.max(1, maxY - minY);
+			const pad = span * 0.06;
+			setYRange([minY - pad, maxY + pad]);
+		}
+	}, [xRange, series]);
+
+	// 보이는 x 구간에 맞춰 하단 y2 범위를 자동 조정
+	useEffect(() => {
+		if (!xRange || !series.date.length) return;
+		const from = new Date(xRange[0]).getTime();
+		const to = new Date(xRange[1]).getTime();
+		let minY = Number.POSITIVE_INFINITY;
+		let maxY = Number.NEGATIVE_INFINITY;
+		for (let i = 0; i < series.date.length; i++) {
+			const t = new Date(series.date[i]).getTime();
+			if (t >= from && t <= to) {
+				const v = series.kimchi[i];
+				if (Number.isFinite(v)) {
+					if (v < minY) minY = v;
+					if (v > maxY) maxY = v;
+				}
+			}
+		}
+		if (Number.isFinite(minY) && Number.isFinite(maxY)) {
+			const span = Math.max(1, maxY - minY);
+			const pad = span * 0.06;
+			setY2Range([minY - pad, maxY + pad]);
+		}
+	}, [xRange, series]);
+
+	// 차트 본문 드래그 비활성화: Plotly draglayer 중 본문(nsewdrag/nsdrag) 비활성화, x축(ewdrag)은 유지
+	useEffect(() => {
+		const applyGuards = () => {
+			const host = document.getElementById(plotDivId);
+			if (!host) return;
+			const draglayer = host.querySelector('.draglayer');
+			if (!draglayer) return;
+			draglayer.querySelectorAll('.nsewdrag, .nsdrag').forEach((el) => { el.style.pointerEvents = 'none'; el.style.cursor = 'default'; });
+			draglayer.querySelectorAll('.ewdrag').forEach((el) => { el.style.pointerEvents = 'all'; el.style.cursor = 'ew-resize'; });
+			// 기본적으로 본문에서 드래그 금지, x축 위에서만 드래그 허용
+			try {
+				// disable on plot area
+				Plotly.relayout(host, { dragmode: false });
+				const enable = () => { try { Plotly.relayout(host, { dragmode: 'pan' }); } catch (_) {} };
+				const disable = () => { try { Plotly.relayout(host, { dragmode: false }); } catch (_) {} };
+				const xLayers = host.querySelectorAll('.xaxislayer-above, .xaxislayer-below');
+				xLayers.forEach((el) => {
+					el.addEventListener('mouseenter', enable, { passive: true });
+					el.addEventListener('mouseleave', disable, { passive: true });
+				});
+			} catch (_) {}
+		};
+		const t = setTimeout(applyGuards, 0);
+		return () => clearTimeout(t);
+	}, [plotDivId, chartKey, series.date]);
+
+	// 하이라이트 드래그 밴드: x축 하단에서만 좌우 이동
+	useEffect(() => {
+		const onMove = (e) => {
+			if (!bandStateRef.current.dragging) return;
+			const host = wrapperRef.current;
+			if (!host) return;
+			const rect = host.getBoundingClientRect();
+			const width = Math.max(1, rect.width);
+			const dx = e.clientX - bandStateRef.current.startX;
+			const range = bandStateRef.current.startRange || (xRange || initialXRange);
+			if (!range) return;
+			const r0 = new Date(range[0]).getTime();
+			const r1 = new Date(range[1]).getTime();
+			const span = Math.max(1, r1 - r0);
+			const delta = -dx * (span / width); // 좌로 드래그 → 과거로 이동
+			const dmin = dataMin ? new Date(dataMin).getTime() : r0;
+			const dmax = dataMax ? new Date(dataMax).getTime() : r1;
+			let n0 = r0 + delta;
+			let n1 = r1 + delta;
+			// 클램프
+			if (n0 < dmin) { const diff = dmin - n0; n0 += diff; n1 += diff; }
+			if (n1 > dmax) { const diff = n1 - dmax; n0 -= diff; n1 -= diff; }
+			setXRange([new Date(n0).toISOString(), new Date(n1).toISOString()]);
+		};
+		const onUp = () => { if (bandStateRef.current.dragging) { bandStateRef.current.dragging = false; setBandDragging(false); } };
+		window.addEventListener("mousemove", onMove);
+		window.addEventListener("mouseup", onUp);
+		return () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+	}, [xRange, initialXRange, dataMin, dataMax]);
 
 	const upperDomain = [0.6, 1.0];
 	const lowerDomain = [0, 0.46];
@@ -186,35 +311,25 @@ export default function App() {
 				range: (xRange || initialXRange) || undefined,
 				constrain: "range",
 				automargin: true,
-				rangeselector: {
-					buttons: [
-						{ count: 1, label: "1M", step: "month", stepmode: "backward" },
-						{ count: 3, label: "3M", step: "month", stepmode: "backward" },
-						{ count: 6, label: "6M", step: "month", stepmode: "backward" },
-						{ count: 1, label: "YTD", step: "year", stepmode: "todate" },
-						{ count: 1, label: "1Y", step: "year", stepmode: "backward" },
-						{ step: "all", label: "All" },
-					],
-					bgcolor: "#0b0f14",
-					activecolor: "#111827",
-					font: { color: "#e5e7eb" },
-				},
+				rangeselector: { visible: false },
 				rangeslider: { visible: false },
 			},
-			yaxis: { title: `${symbol} 일자별 가격 (USDT)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", anchor: "x", domain: upperDomain, zeroline: false, autorange: yRange ? false : true, range: yRange || undefined, automargin: true },
+            yaxis: { title: `${symbol} 일자별 가격 (USDT)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", showgrid: false, anchor: "x", domain: upperDomain, zeroline: false, autorange: yRange ? false : true, range: yRange || undefined, automargin: true },
 			xaxis2: { matches: "x", domain: [0, 1], anchor: "y2", title: "일자별 기간", titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", showspikes: true, spikecolor: "#94a3b8", spikethickness: 1, spikedash: "dot", spikemode: "across", spikedistance: -1, automargin: true },
-			yaxis2: { title: `${symbol} 일자별 김치프리미엄 (%)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", domain: lowerDomain, zeroline: false, automargin: true },
+            yaxis2: { title: `${symbol} 일자별 김치프리미엄 (%)`, titlefont: { color: "#e5e7eb" }, tickfont: { color: "#94a3b8" }, gridcolor: "#1f2a37", showgrid: false, domain: lowerDomain, zeroline: false, automargin: true, autorange: y2Range ? false : true, range: y2Range || undefined },
 			dragmode: "pan",
 		};
 	}, [series, hoverX, xRange, yRange, symbol, initialXRange]);
 
 	const traces = useMemo(() => {
-		return [
-			{ x: series.date, y: series.usdt, customdata: series.kimchi, type: "scatter", mode: "lines", line: { color: "#10b981", width: 2, shape: "spline", smoothing: 0.6 }, fill: "tozeroy", fillcolor: "rgba(16,185,129,0.06)", name: `${symbol}USDT (Binance)`, yaxis: "y", xaxis: "x", hovertemplate: "%{x}<br>Price: %{y:.2f}<br><span style='display:inline-block;width:12px;height:2px;background:#f59e0b;margin-right:6px;vertical-align:middle'></span>Kimchi: %{customdata:.2f}%<extra></extra>" },
-			{ x: series.date, y: series.kimchi, customdata: series.usdt, type: "scatter", mode: "lines", line: { color: "#f59e0b", width: 2, shape: "spline", smoothing: 0.6 }, fill: "tozeroy", fillcolor: "rgba(245,158,11,0.08)", name: "Kimchi %", yaxis: "y2", xaxis: "x2", hovertemplate: "%{x}<br><span style='display:inline-block;width:12px;height:2px;background:#f59e0b;margin-right:6px;vertical-align:middle'></span>Kimchi: %{y:.2f}%<br>Price: %{customdata:.2f}<extra></extra>" },
-			{ x: series.date, y: series.date.map(() => 0), type: "scatter", mode: "lines", line: { color: "#6b7280", width: 1, dash: "dot" }, name: "0% baseline", yaxis: "y2", xaxis: "x2", showlegend: false, hoverinfo: "skip" },
-		];
-	}, [series, symbol]);
+		const priceLine = { x: series.date, y: series.usdt, customdata: series.kimchi, type: "scatter", mode: "lines", line: { color: "#10b981", width: 2, shape: "spline", smoothing: 0.6 }, fill: "tozeroy", fillcolor: "rgba(16,185,129,0.06)", name: `${symbol}USDT (Binance)`, yaxis: "y", xaxis: "x", hovertemplate: "%{x}<br>Price: %{y:.2f}<br><span style='display:inline-block;width:12px;height:2px;background:#f59e0b;margin-right:6px;vertical-align:middle'></span>Kimchi: %{customdata:.2f}%<extra></extra>" };
+		const showMarkers = tf === "1M" || tf === "3M" || tf === "6M";
+    const priceMarkers = showMarkers ? { x: series.date, y: series.usdt, type: "scatter", mode: "markers", marker: { size: 5, color: "#ef4444" }, name: "", showlegend: false, hoverinfo: "skip", yaxis: "y", xaxis: "x" } : null;
+    const kimchiMarkers = showMarkers ? { x: series.date, y: series.kimchi, type: "scatter", mode: "markers", marker: { size: 4, color: "#ef4444" }, name: "", showlegend: false, hoverinfo: "skip", yaxis: "y2", xaxis: "x2" } : null;
+		const kimchiLine = { x: series.date, y: series.kimchi, customdata: series.usdt, type: "scatter", mode: "lines", line: { color: "#f59e0b", width: 2, shape: "spline", smoothing: 0.6 }, fill: "tozeroy", fillcolor: "rgba(245,158,11,0.08)", name: "Kimchi %", yaxis: "y2", xaxis: "x2", hovertemplate: "%{x}<br><span style='display:inline-block;width:12px;height:2px;background:#f59e0b;margin-right:6px;vertical-align:middle'></span>Kimchi: %{y:.2f}%<br>Price: %{customdata:.2f}<extra></extra>" };
+		const baseline = { x: series.date, y: series.date.map(() => 0), type: "scatter", mode: "lines", line: { color: "#6b7280", width: 1, dash: "dot" }, name: "0% baseline", yaxis: "y2", xaxis: "x2", showlegend: false, hoverinfo: "skip" };
+    return [priceLine].concat(priceMarkers ? [priceMarkers] : []).concat([kimchiLine]).concat(kimchiMarkers ? [kimchiMarkers] : []).concat([baseline]);
+	}, [series, symbol, tf]);
 
 	const handleRelayout = (ev) => {
 		// autorange 신호 → 완전 초기화(현재 심볼 데이터 범위)
@@ -304,20 +419,77 @@ export default function App() {
 						<h2 className="text-sm font-medium text-neutral-300">{symbol}USDT & Kimchi Premium</h2>
 						<div className="text-[10px] text-neutral-400">x: 일자별 기간 · y(상): {symbol} 가격(USDT) · y(하): 김치프리미엄(%)</div>
 					</div>
-					<div className="text-[10px] text-neutral-400">드래그=팬 · 휠=줌</div>
-	      </div>
+					<div className="flex items-center gap-2">
+						{["1M","3M","6M","YTD","1Y","All"].map((k) => (
+							<button key={k}
+								className={`text-[11px] px-2 py-1 rounded border ${tf===k?"bg-emerald-600/30 border-emerald-500 text-emerald-200":"bg-neutral-800/60 border-neutral-700 text-neutral-300"}`}
+								onClick={() => {
+									setTf(k);
+									if (!data.length) return;
+									const end = new Date(data[data.length-1].timestamp);
+									let start = null;
+									if (k === "All") { setXRange([data[0].timestamp, data[data.length-1].timestamp]); return; }
+									if (k === "YTD") {
+										const y = new Date(end); y.setMonth(0,1); y.setHours(0,0,0,0);
+										start = y;
+									} else if (k.endsWith("M")) {
+										const m = parseInt(k.replace("M",""),10); const s = new Date(end); s.setMonth(s.getMonth()-m);
+										start = s;
+									} else if (k.endsWith("Y")) {
+										const y = parseInt(k.replace("Y",""),10); const s = new Date(end); s.setFullYear(s.getFullYear()-y);
+										start = s;
+									}
+									if (start) setXRange([start.toISOString(), end.toISOString()]);
+								}}>
+								{k}
+							</button>
+						))}
+					</div>
+		      </div>
+				<div ref={wrapperRef} className="relative">
 				<Plot
 					key={chartKey}
 					data={traces}
 					layout={layout}
 					style={{ width: "100%" }}
-					config={{ displayModeBar: true, responsive: true, scrollZoom: true, displaylogo: false, modeBarButtonsToRemove: ["select2d","lasso2d","toggleSpikelines"] }}
+					config={{ displayModeBar: true, responsive: true, scrollZoom: false, displaylogo: false, modeBarButtonsToRemove: ["select2d","lasso2d","toggleSpikelines","zoom2d","autoScale2d"], doubleClick: false }}
+					divId={plotDivId}
 					onHover={(e) => { if (e?.points && e.points.length > 0) setHoverX(e.points[0].x); }}
 					onUnhover={() => { setHoverX(null); }}
 					onDoubleClick={() => { setHoverX(null); setXRange(initialXRange || null); setYRange(initialYRange || null); setChartKey((k) => k + 1); }}
 					onRelayout={handleRelayout}
 				/>
+				{/* 상단(상 패널 하단 경계) 드래그 밴드 */}
+				<div
+					className="absolute left-0 right-0 flex items-center justify-center select-none"
+					style={{ top: `calc(${(upperDomain[0] * 100).toFixed(2)}% - ${bandTopHeight + bandOffset}px)`, height: bandTopHeight, cursor: bandDragging ? "grabbing" : "grab", background: bandDragging ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.12)" }}
+					onMouseEnter={(e) => { setHint({ visible: true, x: e.clientX, y: e.clientY - 28, text: "좌우로 드래그하여 기간을 이동하세요" }); }}
+					onMouseMove={(e) => { if (!bandStateRef.current.dragging) setHint((h) => ({ ...h, x: e.clientX, y: e.clientY - 28 })); }}
+					onMouseLeave={() => { if (!bandStateRef.current.dragging) setHint({ visible: false, x: 0, y: 0, text: "" }); }}
+					onMouseDown={(e) => { setHint({ visible: false, x: 0, y: 0, text: "" }); bandStateRef.current.dragging = true; bandStateRef.current.startX = e.clientX; bandStateRef.current.startRange = (xRange || initialXRange); setBandDragging(true); }}
+				>
+					<div className="text-[10px] text-emerald-200/90 tracking-wide" style={{ pointerEvents: "none" }}>Drag Area</div>
+				</div>
+				{/* 하단 드래그 밴드 (하 패널 하단 경계) */}
+				<div
+					className="absolute left-0 right-0 flex items-center justify-center select-none"
+					style={{ bottom: 0, height: bandBottomHeight, cursor: bandDragging ? "grabbing" : "grab", background: bandDragging ? "rgba(16,185,129,0.18)" : "rgba(16,185,129,0.10)" }}
+					onMouseEnter={(e) => { setHint({ visible: true, x: e.clientX, y: e.clientY - 28, text: "좌우로 드래그하여 기간을 이동하세요" }); }}
+					onMouseMove={(e) => { if (!bandStateRef.current.dragging) setHint((h) => ({ ...h, x: e.clientX, y: e.clientY - 28 })); }}
+					onMouseLeave={() => { if (!bandStateRef.current.dragging) setHint({ visible: false, x: 0, y: 0, text: "" }); }}
+					onMouseDown={(e) => { setHint({ visible: false, x: 0, y: 0, text: "" }); bandStateRef.current.dragging = true; bandStateRef.current.startX = e.clientX; bandStateRef.current.startRange = (xRange || initialXRange); setBandDragging(true); }}
+				>
+					<div className="text-[10px] text-emerald-200/90 tracking-wide" style={{ pointerEvents: "none" }}>Drag Area</div>
+				</div>
+				</div>
 				</section>
+
+				{/* 드래그 힌트 툴팁 */}
+				{hint.visible && (
+					<div className="fixed z-40 pointer-events-none text-[11px] px-2 py-1 rounded bg-neutral-800/90 border border-neutral-700 text-neutral-100 shadow" style={{ left: hint.x + 10, top: hint.y }}>
+						{hint.text}
+					</div>
+				)}
 
 			</main>
       </div>
