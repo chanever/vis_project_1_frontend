@@ -6,12 +6,12 @@ const Plot = createPlotlyComponent(Plotly);
 
 const API_BASE = "http://localhost:8000";
 const SYMBOLS = ["BTC", "ETH", "SOL", "DOGE", "XRP", "ADA"];
-const START_2024 = "2024-01-01";
+const START_2020 = "2020-01-01";
 
 async function fetchMerged(symbol) {
-	// 백엔드의 범용 `/dataset` 엔드포인트 사용: 2024-01-01부터 최신(2025-09-30)까지
+	// 백엔드의 범용 `/dataset` 엔드포인트 사용: 2020-01-01부터 현재까지
 	const end = new Date().toISOString().slice(0, 10);
-	const q = new URLSearchParams({ start: START_2024, end, symbol });
+	const q = new URLSearchParams({ start: START_2020, end, symbol });
 	const r = await fetch(`${API_BASE}/dataset?${q.toString()}`);
 	if (!r.ok) throw new Error(await r.text());
 	const rows = await r.json();
@@ -50,6 +50,31 @@ function greedColor(v) {
 	if (n <= 50) return "#60a5fa";
 	if (n <= 75) return "#fb923c";
 	return "#ef4444";
+}
+
+function greedEmoji(v) {
+    if (v == null || !Number.isFinite(Number(v))) return "";
+    const n = Number(v);
+    if (n <= 24) return "😱 😨 🧊";      // Extreme Fear
+    if (n <= 44) return "😟 😕";          // Fear
+    if (n <= 54) return "😐 😶";          // Neutral
+    if (n <= 74) return "😏 💰";          // Greed
+    return "🤩 🚀 🤑";                     // Extreme Greed
+}
+
+function LoadingOverlay({ text = "최신 데이터를 불러오는 중..." }) {
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+            <div className="w-[90%] max-w-sm rounded-2xl border border-neutral-700 bg-neutral-900/85 p-6 shadow-2xl text-center">
+                <div className="mx-auto mb-4 h-12 w-12 rounded-full border-2 border-emerald-400/30 border-t-emerald-400 animate-spin" />
+                <p className="text-sm text-neutral-300">{text}</p>
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
+                    <div className="h-full w-1/3 animate-[loading_1.2s_ease-in-out_infinite] rounded-full bg-emerald-500/80" />
+                </div>
+                <style>{`@keyframes loading {0%{transform:translateX(-100%)}50%{transform:translateX(50%)}100%{transform:translateX(200%)}}`}</style>
+            </div>
+        </div>
+    );
 }
 
 function useBtcDominance() {
@@ -410,8 +435,11 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 						<p className="text-[10px] text-neutral-500 mt-1">{ts ? new Date(ts).toISOString().slice(0,19).replace('T',' ') : ''}</p>
 					</div>
 					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
-						<p className="text-xs text-neutral-400">Greed Index</p>
-						<p className="text-2xl font-semibold mt-1">{data.length ? (data[data.length - 1].greed ?? "-") : "-"}</p>
+					<p className="text-xs text-neutral-400">Greed Index</p>
+					<p className="text-2xl font-semibold mt-1 flex items-center gap-2">
+						{data.length ? (data[data.length - 1].greed ?? "-") : "-"}
+						<span className="text-xl">{data.length ? greedEmoji(data[data.length - 1].greed) : ""}</span>
+					</p>
 						<div className="mt-2 relative h-3">
 							<div className="absolute inset-0 rounded-full" style={{ background: `linear-gradient(90deg,#1d4ed8,#60a5fa,#fb923c,#ef4444)` }} />
 							{data.length && data[data.length - 1].greed != null && (
@@ -436,6 +464,13 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 					<span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
 					일일 데이터는 매일 오전 9시 30분에 반영됩니다. 공휴일에는 환율 변동이 없으므로 공휴일 전날의 환율 데이터가 사용됩니다.
 				</div>
+
+				{/* 상장 연도 안내: DOGE, SOL은 2021년부터 데이터 제공 */}
+				{(["DOGE", "SOL"].includes(symbol)) && (
+					<div className="rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-200 px-3 py-2 text-xs">
+						{symbol}는 2020년에 상장되지 않아, 데이터는 2021년부터 제공됩니다.
+					</div>
+				)}
 
 				<section className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-3">
 				<div className="flex items-center justify-between px-1 pb-2">
@@ -499,6 +534,9 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 				)}
 
 			</main>
+
+			{/* 로딩 팝업: 데이터 로딩 중에만 화면 중앙에 표시 */}
+			{loading && <LoadingOverlay text="최신 데이터를 불러오는 중..." />}
       </div>
 	);
 }
