@@ -62,6 +62,21 @@ function greedEmoji(v) {
     return "🤩 🚀 🤑";                     // Extreme Greed
 }
 
+function formatSignedPct(v, digits = 1) {
+    if (!Number.isFinite(v)) return "-";
+    const sign = v > 0 ? "+" : "";
+    return `${sign}${v.toFixed(digits)}%`;
+}
+
+function hexToRgba(hex, alpha = 1) {
+    if (!hex || typeof hex !== "string") return `rgba(0,0,0,${alpha})`;
+    const h = hex.replace("#", "");
+    const r = parseInt(h.substring(0, 2), 16);
+    const g = parseInt(h.substring(2, 4), 16);
+    const b = parseInt(h.substring(4, 6), 16);
+    return `rgba(${isFinite(r)?r:0}, ${isFinite(g)?g:0}, ${isFinite(b)?b:0}, ${alpha})`;
+}
+
 function LoadingOverlay({ text = "최신 데이터를 불러오는 중..." }) {
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -115,6 +130,7 @@ const bandTopHeight = 24; // px (상단 밴드 더 두껍게)
 const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 	const bandOffset = 56; // px, 상단 밴드를 x축 바로 밑으로 더 올림 (겹침 방지)
 	const [hint, setHint] = useState({ visible: false, x: 0, y: 0, text: "" });
+	const [showSelCard, setShowSelCard] = useState(true);
 
 // 실시간 폴링 제거: 일일 데이터셋 마지막 값 사용
 
@@ -157,6 +173,7 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 	useEffect(() => {
 		// 심볼 변경 시 초기화
 		setXRange(null); setYRange(null); setHoverX(null); setChartKey((k) => k + 1);
+		setShowSelCard(true);
 	}, [symbol]);
 
 	useEffect(() => {
@@ -384,6 +401,7 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 		// autorange 신호 → 완전 초기화(현재 심볼 데이터 범위)
 		if (ev["xaxis.autorange"] === true || ev["yaxis.autorange"] === true) {
 			setHoverX(null); setXRange(initialXRange || null); setYRange(initialYRange || null); setChartKey((k) => k + 1);
+			setShowSelCard(true);
 			return;
 		}
 		const xr0 = ev["xaxis.range[0]"]; const xr1 = ev["xaxis.range[1]"];
@@ -397,10 +415,67 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 				return new Date(Math.min(Math.max(dv, dmin), dmax)).toISOString();
 			};
 			setXRange([clamp(xr0), clamp(xr1)]);
+			setShowSelCard(true);
 		}
 		const yr0 = ev["yaxis.range[0]"]; const yr1 = ev["yaxis.range[1]"];
 		if (yr0 && yr1) setYRange([yr0, yr1]);
 	};
+
+	// 선택 구간 요약 통계 (평균 Greed, 평균 김프, BTC 상승률)
+	const selectionStats = useMemo(() => {
+		if (!xRange || !series.date.length) return null;
+		const from = new Date(xRange[0]).getTime();
+		const to = new Date(xRange[1]).getTime();
+		const inRangeIdx = [];
+		for (let i = 0; i < series.date.length; i++) {
+			const t = new Date(series.date[i]).getTime();
+			if (t >= from && t <= to) inRangeIdx.push(i);
+		}
+		if (inRangeIdx.length < 2) return null;
+		// 평균 Greed
+		let greedSum = 0, greedCnt = 0;
+		for (const i of inRangeIdx) {
+			const g = Number(series.greed[i]);
+			if (Number.isFinite(g)) { greedSum += g; greedCnt += 1; }
+		}
+		const avgGreed = greedCnt ? (greedSum / greedCnt) : NaN;
+		// 평균 김프
+		let kpSum = 0, kpCnt = 0;
+		for (const i of inRangeIdx) {
+			const k = Number(series.kimchi[i]);
+			if (Number.isFinite(k)) { kpSum += k; kpCnt += 1; }
+		}
+		const avgKimchi = kpCnt ? (kpSum / kpCnt) : NaN;
+		// BTC 상승률
+		const firstIdx = inRangeIdx[0];
+		const lastIdx = inRangeIdx[inRangeIdx.length - 1];
+		const p0 = Number(series.usdt[firstIdx]);
+		const p1 = Number(series.usdt[lastIdx]);
+		const pct = (Number.isFinite(p0) && Number.isFinite(p1) && p0 !== 0) ? ((p1 / p0 - 1) * 100) : NaN;
+		return {
+			count: inRangeIdx.length,
+			avgGreed,
+			avgKimchi,
+			pct,
+			from: new Date(from).toISOString().slice(0,10),
+			to: new Date(to).toISOString().slice(0,10),
+		};
+	}, [xRange, series]);
+
+	// 선택 구간 요약 카드 스타일(평균 Greed 색상 기반 동적 배경/테두리/글로우)
+	const selectionCardStyle = useMemo(() => {
+		if (!selectionStats || !Number.isFinite(selectionStats.avgGreed)) return {};
+		const base = greedColor(selectionStats.avgGreed); // hex
+		const bgA = hexToRgba(base, 0.16);
+		const bgB = "rgba(17,24,39,0.45)"; // slate-900 overlay
+		const border = hexToRgba(base, 0.28);
+		const glow = hexToRgba(base, 0.18);
+		return {
+			background: `linear-gradient(135deg, ${bgA} 0%, ${bgB} 100%)`,
+			borderColor: border,
+			boxShadow: `0 0 0 1px ${hexToRgba(base, 0.12)}, 0 10px 28px ${glow}`,
+		};
+	}, [selectionStats]);
 
   return (
 		<div className="min-h-screen bg-neutral-950 text-neutral-100">
@@ -464,6 +539,34 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 					<span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
 					일일 데이터는 매일 오전 9시 30분에 반영됩니다. 공휴일에는 환율 변동이 없으므로 공휴일 전날의 환율 데이터가 사용됩니다.
 				</div>
+
+				{/* 선택 구간 요약 카드: 안내 배너 아래, 트렌디 강조 디자인 */}
+				{selectionStats && (
+					<div className="mt-3 rounded-2xl px-4 py-3 text-[13px] text-emerald-100" style={selectionCardStyle}>
+						<div className="flex items-center justify-between gap-3">
+							<div className="flex items-center gap-2 text-emerald-200/90">
+								<span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[11px]">
+									<span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+									{selectionStats.from} ~ {selectionStats.to}
+								</span>
+							</div>
+						</div>
+						<div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+							<div className="rounded-lg bg-neutral-900/50 border border-neutral-800 px-3 py-2">
+								<p className="text-[11px] text-neutral-400">평균 Greed</p>
+								<p className="mt-0.5 text-lg font-semibold text-emerald-200">{Number.isFinite(selectionStats.avgGreed) ? selectionStats.avgGreed.toFixed(0) : '-'}</p>
+							</div>
+							<div className="rounded-lg bg-neutral-900/50 border border-neutral-800 px-3 py-2">
+								<p className="text-[11px] text-neutral-400">평균 김프</p>
+								<p className="mt-0.5 text-lg font-semibold text-emerald-200">{Number.isFinite(selectionStats.avgKimchi) ? `${selectionStats.avgKimchi.toFixed(1)}%` : '-'}</p>
+							</div>
+							<div className="rounded-lg bg-neutral-900/50 border border-neutral-800 px-3 py-2">
+								<p className="text-[11px] text-neutral-400">BTC 상승률</p>
+								<p className="mt-0.5 text-lg font-semibold text-emerald-200">{formatSignedPct(selectionStats.pct, 1)}</p>
+							</div>
+						</div>
+					</div>
+				)}
 
 				{/* 상장 연도 안내: DOGE, SOL은 2021년부터 데이터 제공 */}
 				{(["DOGE", "SOL"].includes(symbol)) && (
