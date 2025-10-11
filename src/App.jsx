@@ -561,7 +561,7 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 								<p className="mt-0.5 text-lg font-semibold text-emerald-200">{Number.isFinite(selectionStats.avgKimchi) ? `${selectionStats.avgKimchi.toFixed(1)}%` : '-'}</p>
 							</div>
 							<div className="rounded-lg bg-neutral-900/50 border border-neutral-800 px-3 py-2">
-								<p className="text-[11px] text-neutral-400">BTC 상승률</p>
+								<p className="text-[11px] text-neutral-400">해당 기간 {symbol} 상승률</p>
 								<p className="mt-0.5 text-lg font-semibold text-emerald-200">{formatSignedPct(selectionStats.pct, 1)}</p>
 							</div>
 						</div>
