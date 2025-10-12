@@ -809,7 +809,7 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 				{/* 하단 드래그 밴드 (하 패널 하단 경계) */}
 				<div
 					className="absolute left-0 right-0 flex items-center justify-center select-none"
-					style={{ bottom: 0, height: bandBottomHeight, cursor: bandDragging ? "grabbing" : "grab", background: bandDragging ? "rgba(16,185,129,0.18)" : "rgba(16,185,129,0.10)" }}
+					style={{ bottom: -12, height: bandBottomHeight, cursor: bandDragging ? "grabbing" : "grab", background: bandDragging ? "rgba(16,185,129,0.18)" : "rgba(16,185,129,0.10)" }}
 					onMouseEnter={(e) => { setHint({ visible: true, x: e.clientX, y: e.clientY - 28, text: "좌우로 드래그하여 기간을 이동하세요" }); }}
 					onMouseMove={(e) => { if (!bandStateRef.current.dragging) setHint((h) => ({ ...h, x: e.clientX, y: e.clientY - 28 })); }}
 					onMouseLeave={() => { if (!bandStateRef.current.dragging) setHint({ visible: false, x: 0, y: 0, text: "" }); }}
