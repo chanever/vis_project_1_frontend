@@ -664,7 +664,6 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 						<div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-orange-400 animate-pulse'}`} />
 						<h1 className="text-lg font-semibold tracking-tight">Kimchi Premium Analytics</h1>
 					</div>
-					<a className="text-xs text-neutral-400 hover:text-neutral-200" href="#">Docs</a>
 				</div>
 			</header>
 
