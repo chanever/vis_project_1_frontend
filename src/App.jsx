@@ -111,6 +111,23 @@ function greedEmoji(v) {
     return "🤩 🚀 🤑";                     // Extreme Greed
 }
 
+function btcDominanceEmoji(v) {
+    if (v == null || !Number.isFinite(Number(v))) return "";
+    const n = Number(v);
+    if (n <= 25) return "🔥 🚀 💥";        // Low dominance - Altcoin season
+    if (n <= 50) return "🔥 ⚡ 💫";        // Medium-low - Altcoin momentum
+    if (n <= 75) return "₿ ⭐ 🌟";         // Medium-high - Bitcoin gaining
+    return "₿ 👑 🏆";                      // High dominance - Bitcoin dominance
+}
+
+function btcDominanceMessage(v) {
+    if (v == null || !Number.isFinite(Number(v))) return "";
+    const n = Number(v);
+    if (n <= 25) return "ALT BULLISH?!";   // Extreme altcoin season
+    if (n <= 50) return "ALT is coming?!"; // Altcoin season approaching
+    return "";                             // No message for high dominance
+}
+
 function formatSignedPct(v, digits = 1) {
     if (!Number.isFinite(v)) return "-";
     const sign = v > 0 ? "+" : "";
@@ -237,10 +254,16 @@ function useBackendConnection() {
 	return { isConnected, isChecking };
 }
 
-function useBtcDominance() {
+function useBtcDominance(isConnected) {
 	const [dom, setDom] = useState(null);
 	const [ts, setTs] = useState(null);
 	useEffect(() => {
+		if (!isConnected) {
+			setDom(null);
+			setTs(null);
+			return;
+		}
+		
 		let timer = null;
 		const pull = () => {
 			fetch(`${API_BASE}/btc_dominance`).then((r) => r.json()).then((j) => {
@@ -253,7 +276,7 @@ function useBtcDominance() {
 		pull();
 		timer = setInterval(pull, 60 * 60 * 1000); // 1시간마다 새로고침
 		return () => { if (timer) clearInterval(timer); };
-	}, []);
+	}, [isConnected]);
 	return { dom, ts };
 }
 
@@ -274,7 +297,7 @@ export default function App() {
 	const [yRange, setYRange] = useState(null);
 	const [y2Range, setY2Range] = useState(null);
 	const [chartKey, setChartKey] = useState(0);
-	const { dom, ts } = useBtcDominance();
+	const { dom, ts } = useBtcDominance(isConnected);
 	const [tf, setTf] = useState("All");
 	const plotDivId = useMemo(() => `chart-main-${symbol}`, [symbol]);
 	const wrapperRef = useRef(null);
@@ -647,33 +670,47 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 
 			<main className={`max-w-7xl mx-auto px-4 py-6 space-y-6 ${!isConnected ? 'opacity-50 pointer-events-none' : ''}`}>
 				<section className="grid grid-cols-1 md:grid-cols-3 gap-3">
-					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
+					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4 h-28">
 						<p className="text-xs text-neutral-400">Kimchi Premium (Daily)</p>
 						<p className="text-2xl font-semibold mt-1">{data.length ? `${Number(data[data.length - 1].kimchi_pct).toFixed(2)}%` : "-"}</p>
 						<p className="text-xs mt-2 text-neutral-400">USD/KRW: {data.length ? Number(data[data.length - 1].usdkrw).toLocaleString() : "-"}</p>
 					</div>
-						<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
+						<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4 h-28">
 							<p className="text-xs text-neutral-400">BTC Dominance (daily)</p>
-							<p className="text-2xl font-semibold mt-1">{dom != null ? `${dom.toFixed(2)}%` : "-"}</p>
-							<div className="mt-2 relative h-3">
+							<div className="flex items-start justify-between mt-1">
+								<div className="flex items-center gap-2">
+									<p className="text-2xl font-semibold">{dom != null ? `${dom.toFixed(2)}%` : "-"}</p>
+									{dom != null && btcDominanceMessage(dom) && (
+										<span className="text-xs font-bold text-orange-400 bg-orange-400/10 px-1.5 py-0.5 rounded-full border border-orange-400/20">
+											{btcDominanceMessage(dom)}
+										</span>
+									)}
+								</div>
+								<div className="text-3xl leading-none -mt-3">
+									{dom != null ? btcDominanceEmoji(dom) : ""}
+								</div>
+							</div>
+							<div className="mt-4 relative h-2">
 								<div className="absolute inset-0 rounded-full" style={{ background: `linear-gradient(90deg,#ef4444,#fb923c,#60a5fa,#1d4ed8)` }} />
 								{dom != null && (
-									<div className="absolute -top-3 text-[10px] leading-none" style={{ left: `${Math.max(0, Math.min(100, dom))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
+									<div className="absolute -top-2 text-[8px] leading-none" style={{ left: `${Math.max(0, Math.min(100, dom))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
 										<div className="text-neutral-100">▲</div>
 									</div>
 								)}
 							</div>
 						</div>
-						<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
+						<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4 h-28">
 						<p className="text-xs text-neutral-400">Greed Index (daily)</p>
-					<p className="text-2xl font-semibold mt-1 flex items-center gap-2">
-						{data.length ? (data[data.length - 1].greed ?? "-") : "-"}
-						<span className="text-xl">{data.length ? greedEmoji(data[data.length - 1].greed) : ""}</span>
-					</p>
-						<div className="mt-2 relative h-3">
+						<div className="flex items-start justify-between mt-1">
+							<p className="text-2xl font-semibold">{data.length ? (data[data.length - 1].greed ?? "-") : "-"}</p>
+							<div className="text-3xl leading-none -mt-3">
+								{data.length ? greedEmoji(data[data.length - 1].greed) : ""}
+							</div>
+						</div>
+						<div className="mt-4 relative h-2">
 							<div className="absolute inset-0 rounded-full" style={{ background: `linear-gradient(90deg,#1d4ed8,#60a5fa,#fb923c,#ef4444)` }} />
 							{data.length && data[data.length - 1].greed != null && (
-								<div className="absolute -top-3 text-[10px] leading-none" style={{ left: `${Math.max(0, Math.min(100, Number(data[data.length - 1].greed)))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
+								<div className="absolute -top-2 text-[8px] leading-none" style={{ left: `${Math.max(0, Math.min(100, Number(data[data.length - 1].greed)))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
 									<div className="text-neutral-100">▲</div>
 								</div>
 							)}
