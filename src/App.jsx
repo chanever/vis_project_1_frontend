@@ -8,6 +8,25 @@ const API_BASE = "http://localhost:8000";
 const SYMBOLS = ["BTC", "ETH", "SOL", "DOGE", "XRP", "ADA"];
 const START_2020 = "2020-01-01";
 
+// 백엔드 연결 상태 확인 함수
+async function checkBackendConnection() {
+	try {
+		const controller = new AbortController();
+		const timeoutId = setTimeout(() => controller.abort(), 3000); // 3초 타임아웃
+		
+		const response = await fetch(`${API_BASE}/health`, {
+			method: 'GET',
+			signal: controller.signal,
+			cache: 'no-cache'
+		});
+		
+		clearTimeout(timeoutId);
+		return response.ok;
+	} catch (error) {
+		return false;
+	}
+}
+
 async function fetchMerged(symbol) {
 	// 백엔드의 범용 `/dataset` 엔드포인트 사용: 2020-01-01부터 현재까지
 	const end = new Date().toISOString().slice(0, 10);
@@ -27,19 +46,49 @@ async function fetchMerged(symbol) {
 	}));
 }
 
-function useDatasetAll(symbol) {
+function useDatasetAll(symbol, isConnected, onConnectionLost) {
 	const [data, setData] = useState([]);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState(null);
+	const [hasLoaded, setHasLoaded] = useState(false);
+	
 	useEffect(() => {
-		if (!symbol) return;
+		if (!symbol || !isConnected) {
+			setData([]);
+			setError(null);
+			setHasLoaded(false);
+			return;
+		}
+		
+		// 이미 로드된 데이터가 있고 심볼이 같으면 재요청하지 않음
+		if (hasLoaded && data.length > 0) {
+			return;
+		}
+		
 		setLoading(true);
 		setError(null);
 		fetchMerged(symbol)
-			.then((json) => setData(Array.isArray(json) ? json : []))
-			.catch((e) => setError(String(e)))
+			.then((json) => {
+				setData(Array.isArray(json) ? json : []);
+				setHasLoaded(true);
+			})
+			.catch((e) => {
+				const errorMsg = String(e);
+				setError(errorMsg);
+				setHasLoaded(false);
+				// 네트워크 오류 시 연결 상태 재확인 트리거
+				if (errorMsg.includes('Failed to fetch') || errorMsg.includes('NetworkError')) {
+					onConnectionLost && onConnectionLost();
+				}
+			})
 			.finally(() => setLoading(false));
+	}, [symbol, isConnected]);
+	
+	// 심볼이 변경되면 hasLoaded 리셋
+	useEffect(() => {
+		setHasLoaded(false);
 	}, [symbol]);
+	
 	return { data, loading, error };
 }
 
@@ -92,6 +141,102 @@ function LoadingOverlay({ text = "최신 데이터를 불러오는 중..." }) {
     );
 }
 
+// 백엔드 연결 로딩 카드 컴포넌트
+function BackendConnectionCard({ isConnected, isChecking }) {
+    if (isConnected || isChecking) return null;
+    
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md">
+            <div className="relative w-[90%] max-w-md rounded-3xl border border-gradient-to-r from-blue-500/20 to-purple-500/20 bg-gradient-to-br from-neutral-900/95 to-neutral-800/95 p-8 shadow-2xl text-center overflow-hidden">
+                {/* 배경 그라디언트 애니메이션 */}
+                <div className="absolute inset-0 bg-gradient-to-r from-blue-500/10 via-purple-500/10 to-pink-500/10 animate-pulse" />
+                
+                {/* 메인 컨텐츠 */}
+                <div className="relative z-10">
+                    {/* 아이콘 */}
+                    <div className="mx-auto mb-6 h-16 w-16 rounded-full bg-gradient-to-r from-blue-500/20 to-purple-500/20 flex items-center justify-center">
+                        <div className="h-8 w-8 rounded-full border-2 border-blue-400/30 border-t-blue-400 animate-spin" />
+                    </div>
+                    
+                    {/* 제목 */}
+                    <h3 className="text-xl font-bold text-white mb-2 bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
+                        백엔드 연결 중
+                    </h3>
+                    
+                    {/* 설명 */}
+                    <p className="text-sm text-neutral-300 mb-6 leading-relaxed">
+                        서버와 연결을 시도하고 있습니다.<br />
+                        잠시만 기다려주세요...
+                    </p>
+                    
+                    {/* 로딩 바 */}
+                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-neutral-700/50">
+                        <div className="absolute inset-0 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 animate-[loading-bar_2s_ease-in-out_infinite]" />
+                    </div>
+                    
+                    {/* 상태 표시 */}
+                    <div className="mt-4 flex items-center justify-center gap-2 text-xs text-neutral-400">
+                        <div className="h-2 w-2 rounded-full bg-orange-400 animate-pulse" />
+                        <span>{isChecking ? "연결 확인 중..." : "연결 실패 - 재시도 중..."}</span>
+                    </div>
+                </div>
+                
+                {/* CSS 애니메이션 */}
+                <style>{`
+                    @keyframes loading-bar {
+                        0% { transform: translateX(-100%); }
+                        50% { transform: translateX(0%); }
+                        100% { transform: translateX(100%); }
+                    }
+                `}</style>
+            </div>
+        </div>
+    );
+}
+
+// 백엔드 연결 상태 관리 훅
+function useBackendConnection() {
+	const [isConnected, setIsConnected] = useState(false);
+	const [isChecking, setIsChecking] = useState(true);
+	
+	useEffect(() => {
+		let intervalId = null;
+		
+		const checkConnection = async () => {
+			setIsChecking(true);
+			const connected = await checkBackendConnection();
+			
+			if (connected) {
+				// 연결 성공: health check 중단
+				setIsConnected(true);
+				setIsChecking(false);
+				if (intervalId) {
+					clearInterval(intervalId);
+					intervalId = null;
+				}
+			} else {
+				// 연결 실패: 계속 확인
+				setIsConnected(false);
+				setIsChecking(false);
+			}
+		};
+		
+		// 초기 연결 확인
+		checkConnection();
+		
+		// 연결되지 않은 상태에서만 3초마다 확인
+		if (!isConnected) {
+			intervalId = setInterval(checkConnection, 3000);
+		}
+		
+		return () => {
+			if (intervalId) clearInterval(intervalId);
+		};
+	}, []);
+	
+	return { isConnected, isChecking };
+}
+
 function useBtcDominance() {
 	const [dom, setDom] = useState(null);
 	const [ts, setTs] = useState(null);
@@ -114,7 +259,16 @@ function useBtcDominance() {
 
 export default function App() {
 	const [symbol, setSymbol] = useState("BTC");
-	const { data, loading, error } = useDatasetAll(symbol);
+	const { isConnected, isChecking } = useBackendConnection();
+	
+	// 연결 끊김 시 재확인 트리거
+	const handleConnectionLost = () => {
+		// 연결 상태를 false로 강제 설정하여 재확인 트리거
+		// 페이지 새로고침 대신 상태만 리셋
+		console.log('Connection lost, will retry...');
+	};
+	
+	const { data, loading, error } = useDatasetAll(symbol, isConnected, handleConnectionLost);
 	const [hoverX, setHoverX] = useState(null);
 	const [xRange, setXRange] = useState(null);
 	const [yRange, setYRange] = useState(null);
@@ -467,11 +621,10 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 		if (!selectionStats || !Number.isFinite(selectionStats.avgGreed)) return {};
 		const base = greedColor(selectionStats.avgGreed); // hex
 		const bgA = hexToRgba(base, 0.16);
-		const bgB = "rgba(17,24,39,0.45)"; // slate-900 overlay
 		const border = hexToRgba(base, 0.28);
 		const glow = hexToRgba(base, 0.18);
 		return {
-			background: `linear-gradient(135deg, ${bgA} 0%, ${bgB} 100%)`,
+			background: bgA,
 			borderColor: border,
 			boxShadow: `0 0 0 1px ${hexToRgba(base, 0.12)}, 0 10px 28px ${glow}`,
 		};
@@ -479,38 +632,40 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 
   return (
 		<div className="min-h-screen bg-neutral-950 text-neutral-100">
+			{/* 백엔드 연결 상태 카드 */}
+			<BackendConnectionCard isConnected={isConnected} isChecking={isChecking} />
+			
 			<header className="sticky top-0 z-20 backdrop-blur supports-[backdrop-filter]:bg-neutral-950/70 bg-neutral-950/80 border-b border-neutral-800">
 				<div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
 					<div className="flex items-center gap-3">
-						<div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+						<div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-orange-400 animate-pulse'}`} />
 						<h1 className="text-lg font-semibold tracking-tight">Kimchi Premium Analytics</h1>
 					</div>
 					<a className="text-xs text-neutral-400 hover:text-neutral-200" href="#">Docs</a>
 				</div>
 			</header>
 
-			<main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+			<main className={`max-w-7xl mx-auto px-4 py-6 space-y-6 ${!isConnected ? 'opacity-50 pointer-events-none' : ''}`}>
 				<section className="grid grid-cols-1 md:grid-cols-3 gap-3">
 					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
 						<p className="text-xs text-neutral-400">Kimchi Premium (Daily)</p>
 						<p className="text-2xl font-semibold mt-1">{data.length ? `${Number(data[data.length - 1].kimchi_pct).toFixed(2)}%` : "-"}</p>
 						<p className="text-xs mt-2 text-neutral-400">USD/KRW: {data.length ? Number(data[data.length - 1].usdkrw).toLocaleString() : "-"}</p>
 					</div>
-					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
-						<p className="text-xs text-neutral-400">BTC Dominance</p>
-						<p className="text-2xl font-semibold mt-1">{dom != null ? `${dom.toFixed(2)}%` : "-"}</p>
-						<div className="mt-2 relative h-3">
-							<div className="absolute inset-0 rounded-full" style={{ background: `linear-gradient(90deg,#ef4444,#fb923c,#60a5fa,#1d4ed8)` }} />
-							{dom != null && (
-								<div className="absolute -top-3 text-[10px] leading-none" style={{ left: `${Math.max(0, Math.min(100, dom))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
-									<div className="text-neutral-100">▲</div>
-								</div>
-							)}
+						<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
+							<p className="text-xs text-neutral-400">BTC Dominance (daily)</p>
+							<p className="text-2xl font-semibold mt-1">{dom != null ? `${dom.toFixed(2)}%` : "-"}</p>
+							<div className="mt-2 relative h-3">
+								<div className="absolute inset-0 rounded-full" style={{ background: `linear-gradient(90deg,#ef4444,#fb923c,#60a5fa,#1d4ed8)` }} />
+								{dom != null && (
+									<div className="absolute -top-3 text-[10px] leading-none" style={{ left: `${Math.max(0, Math.min(100, dom))}%`, transform: "translateX(-50%) rotate(180deg)" }}>
+										<div className="text-neutral-100">▲</div>
+									</div>
+								)}
+							</div>
 						</div>
-						<p className="text-[10px] text-neutral-500 mt-1">{ts ? new Date(ts).toISOString().slice(0,19).replace('T',' ') : ''}</p>
-					</div>
-					<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
-					<p className="text-xs text-neutral-400">Greed Index</p>
+						<div className="rounded-xl bg-neutral-900/60 border border-neutral-800 p-4">
+						<p className="text-xs text-neutral-400">Greed Index (daily)</p>
 					<p className="text-2xl font-semibold mt-1 flex items-center gap-2">
 						{data.length ? (data[data.length - 1].greed ?? "-") : "-"}
 						<span className="text-xl">{data.length ? greedEmoji(data[data.length - 1].greed) : ""}</span>
@@ -638,8 +793,13 @@ const bandBottomHeight = 24; // px (하단 밴드도 두껍게)
 
 			</main>
 
-			{/* 로딩 팝업: 데이터 로딩 중에만 화면 중앙에 표시 */}
-			{loading && <LoadingOverlay text="최신 데이터를 불러오는 중..." />}
+			{/* 로딩 팝업: 백엔드 연결 중이거나 데이터 로딩 중에만 표시 */}
+			{isChecking && (
+				<LoadingOverlay text="백엔드 연결 확인 중..." />
+			)}
+			{loading && isConnected && !isChecking && (
+				<LoadingOverlay text="최신 데이터를 불러오는 중..." />
+			)}
       </div>
 	);
 }
